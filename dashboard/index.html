@@ -234,6 +234,12 @@ function ask(msg, okLabel, danger) {
 function toast(t) { var e = document.createElement('div'); e.className = 'toast'; e.textContent = t; document.body.appendChild(e); setTimeout(function () { e.remove(); }, 2600); }
 function paid(b) { return D.payments.filter(function (p) { return p.booking_id === b.id; }).reduce(function (a, p) { return a + p.amount; }, 0); }
 function fmtDate(s) { if (!s) return 'No date'; var d = new Date(s + 'T00:00:00'); return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); }
+function pkgName(p) { return String(p || '').replace(/\s*(?:[—-]\s*)?\d+\s*hours?\s*$/i, '').trim(); }
+function extraHrs(ex) { ex = String(ex || ''); var e = /extra hour/i.test(ex) ? 1 : 0, q = /(\d+)\s*[×x]\s*extra hour/i.exec(ex); if (q) e = parseInt(q[1], 10); return e; }
+function hoursOf(b) { if (b.hours) return b.hours; var m = /(\d+)\s*hour/i.exec(b.package || ''); return m ? parseInt(m[1], 10) + extraHrs(b.extras) : ''; }
+function composePkg(name, hrs, extras) { name = pkgName(name); if (!hrs) return name || null; var base = Math.max(hrs - extraHrs(extras), 1); return (name ? name + ' — ' : '') + base + ' Hours'; }
+function teamText(b) { var a = [], h = hoursOf(b); if (h) a.push(h + 'h'); if (b.photographers) a.push(b.photographers + ' photo'); if (b.videographers) a.push(b.videographers + ' video'); return a.join(' · '); }
+var TEAM_COLS = /hours|photographers|videographers/;
 function waLink(ph) { var n = String(ph || '').replace(/[^\d]/g, ''); if (n.indexOf('0') === 0) n = '2' + n; return 'https://wa.me/' + n; }
 function tagOf(s) { return { lead: '<span class="tag p">Call lead</span>', pending: '<span class="tag p">Waiting</span>', confirmed: '<span class="tag c">Confirmed</span>', cancelled: '<span class="tag x">Cancelled</span>' }[s] || ''; }
 
@@ -306,7 +312,7 @@ function drawCalendar() {
   html += '</div><div class="legend"><span><i style="background:#e9e7e2"></i>Confirmed</span><span><i style="border:1px dashed var(--warn)"></i>Waiting for deposit</span><span>✓ = client filled in the day plan</span></div>';
   var up = D.bookings.filter(function (b) { return b.status === 'confirmed' && b.wedding_date >= tk; });
   html += '<h2>Upcoming weddings (' + up.length + ')</h2><div class="card list">' + (up.length ? up.map(function (b) {
-    return '<div class="row"><div class="a"><b>' + esc(b.couple) + '</b><div class="muted">' + fmtDate(b.wedding_date) + ' · ' + esc(b.venue || '') + '</div></div><div class="muted">' + esc(b.event_type && b.event_type !== 'Wedding' ? b.event_type : (b.package || '')) + '</div><div class="muted">' + (function () { var w = wdOf(b.id); return w && w.submitted_at ? 'Day plan ✓' : 'Day plan: waiting'; })() + '</div><button class="btn ghost sm" data-b="' + b.id + '">Open</button></div>';
+    return '<div class="row"><div class="a"><b>' + esc(b.couple) + '</b><div class="muted">' + fmtDate(b.wedding_date) + ' · ' + esc(b.venue || '') + '</div></div><div class="muted">' + esc(teamText(b) || (b.event_type && b.event_type !== 'Wedding' ? b.event_type : (b.package || ''))) + '</div><div class="muted">' + (function () { var w = wdOf(b.id); return w && w.submitted_at ? 'Day plan ✓' : 'Day plan: waiting'; })() + '</div><button class="btn ghost sm" data-b="' + b.id + '">Open</button></div>';
   }).join('') : '<div class="muted">No confirmed weddings yet.</div>') + '</div>';
   $('#t-calendar').innerHTML = html;
 }
@@ -438,20 +444,26 @@ function confirmModal(id) {
   modal('<h3>Confirm deposit</h3><p class="muted" style="margin-bottom:14px">' + esc(b.couple) + ' · ' + fmtDate(b.wedding_date) + '</p>' +
     (clash.length ? '<p style="color:var(--warn);margin-bottom:14px">Careful: ' + esc(clash[0].couple) + ' is already confirmed on this date.</p>' : '') +
     '<div class="g"><div><label>Deposit you received (EGP)</label><input id="c-amt" type="number" min="1" value="' + (b.deposit_due || '') + '"></div>' +
-    '<div><label>Total price (EGP)</label><input id="c-tot" type="number" min="0" value="' + (b.total_amount || '') + '"></div></div>' +
-    '<label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-size:14px;margin:6px 0 14px"><input id="c-mail" type="checkbox" checked style="width:auto"> Email the client the wedding-details link</label>' +
+    '<div><label>Total price (EGP)</label><input id="c-tot" type="number" min="0" value="' + (b.total_amount || '') + '"></div>' +
+    '<div class="full"><label>Package</label><input id="c-pkg" placeholder="e.g. Photography + Video" value="' + esc(pkgName(b.package)) + '"></div>' +
+    '<div><label>Hours booked *</label><input id="c-hrs" type="number" min="1" max="24" value="' + (hoursOf(b) || '') + '"></div><div></div>' +
+    '<div><label>Photographers</label><input id="c-ph" type="number" min="0" max="10" value="' + (b.photographers != null ? b.photographers : '') + '"></div>' +
+    '<div><label>Videographers</label><input id="c-vd" type="number" min="0" max="10" value="' + (b.videographers != null ? b.videographers : '') + '"></div></div>' +
+    '<label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-size:14px;margin:6px 0 14px"><input id="c-mail" type="checkbox" checked style="width:auto"> Email the client the confirmation (paid, remaining, days left) and the hour-by-hour link</label>' +
     '<div class="acts"><button class="btn ok" id="c-go">Confirm &amp; add to calendar</button><button class="btn ghost" data-close>Cancel</button></div>');
   $('#c-go').onclick = async function () {
-    var amt = parseInt($('#c-amt').value, 10), tot = parseInt($('#c-tot').value, 10);
+    var amt = parseInt($('#c-amt').value, 10), tot = parseInt($('#c-tot').value, 10), hrs = parseInt($('#c-hrs').value, 10);
+    var ph = parseInt($('#c-ph').value, 10) || 0, vd = parseInt($('#c-vd').value, 10) || 0;
     if (!amt || amt < 1) return toast('Enter the deposit amount');
+    if (!hrs || hrs < 1) return toast('Enter the hours the client booked');
     if (!b.wedding_date) return toast('This request has no wedding date. Open it from the calendar and add one first.');
     this.disabled = true;
+    var u = await sb.from('bookings').update({ status: 'confirmed', confirmed_at: new Date().toISOString(), total_amount: tot || b.total_amount, package: composePkg($('#c-pkg').value, hrs, b.extras), hours: hrs, photographers: ph, videographers: vd }).eq('id', id);
+    if (u.error) { this.disabled = false; return toast(TEAM_COLS.test(u.error.message || '') ? 'One-time setup: run team.sql in Supabase (SQL Editor), then try again.' : 'Error: ' + u.error.message); }
     var p = await sb.from('payments').insert({ booking_id: id, amount: amt, kind: 'deposit', note: 'Deposit (InstaPay)' });
-    if (p.error) { this.disabled = false; return toast('Error: ' + p.error.message); }
-    var u = await sb.from('bookings').update({ status: 'confirmed', confirmed_at: new Date().toISOString(), total_amount: tot || b.total_amount }).eq('id', id);
-    if (u.error) { this.disabled = false; return toast('Error: ' + u.error.message); }
+    if (p.error) { await sb.from('bookings').update({ status: 'pending' }).eq('id', id); this.disabled = false; return toast('Error: ' + p.error.message); }
     var sendMail = $('#c-mail') && $('#c-mail').checked, note = 'Confirmed. Added to your calendar.';
-    if (sendMail && b.email) { try { await detailsCall(id, true); note += ' Details link emailed.'; } catch (e) { note += ' (Email not sent: ' + e.message + ')'; } }
+    if (sendMail && b.email) { try { await detailsCall(id, true); note += ' Confirmation email sent.'; } catch (e) { note += ' (Email not sent: ' + e.message + ')'; } }
     closeModal(); toast(note); await load(); render();
   };
 }
@@ -471,7 +483,8 @@ function openAdd(dateKey) {
     '<div><label>Date</label><input id="a-date" type="date" value="' + esc(dateKey || '') + '"></div>' +
     '<div><label>Venue</label><input id="a-venue"></div><div><label>Phone</label><input id="a-phone" type="tel"></div>' +
     '<div class="full"><label>Email (optional)</label><input id="a-email" type="email"></div>' +
-    '<div><label>Package</label><input id="a-pkg" placeholder="e.g. Photography — 8 Hours"></div>' +
+    '<div><label>Package</label><input id="a-pkg" placeholder="e.g. Photography + Video"></div><div><label>Hours booked</label><input id="a-hrs" type="number" min="1" max="24"></div>' +
+    '<div><label>Photographers</label><input id="a-ph" type="number" min="0" max="10"></div><div><label>Videographers</label><input id="a-vd" type="number" min="0" max="10"></div>' +
     '<div><label>Total price (EGP)</label><input id="a-tot" type="number" min="0"></div>' +
     '<div><label>Status</label><select id="a-st"><option value="confirmed">Confirmed (deposit paid)</option><option value="pending">Waiting for deposit</option></select></div>' +
     '<div><label>Deposit received (EGP)</label><input id="a-dep" type="number" min="0"></div>' +
@@ -487,10 +500,11 @@ function openAdd(dateKey) {
     if (st === 'confirmed' && clash.length && !(await ask(clash[0].couple + ' is already confirmed on this date. Add anyway?', 'Add anyway'))) return;
     this.disabled = true;
     var row = { couple: name, wedding_date: date, venue: $('#a-venue').value.trim() || null, phone: $('#a-phone').value.trim() || null, email: $('#a-email').value.trim() || null,
-      package: $('#a-pkg').value.trim() || null, total_amount: isNaN(tot) ? null : tot, notes: $('#a-notes').value.trim() || null, status: st, event_type: $('#a-type').value,
+      package: composePkg($('#a-pkg').value, parseInt($('#a-hrs').value, 10) || 0, ''), hours: parseInt($('#a-hrs').value, 10) || null, photographers: parseInt($('#a-ph').value, 10) || 0, videographers: parseInt($('#a-vd').value, 10) || 0, total_amount: isNaN(tot) ? null : tot, notes: $('#a-notes').value.trim() || null, status: st, event_type: $('#a-type').value,
       confirmed_at: st === 'confirmed' ? new Date().toISOString() : null, marketing_ok: false };
     var r = await sb.from('bookings').insert(row).select().single();
     if (r.error && /event_type/.test(r.error.message || '')) { delete row.event_type; r = await sb.from('bookings').insert(row).select().single(); }
+    if (r.error && TEAM_COLS.test(r.error.message || '')) { delete row.hours; delete row.photographers; delete row.videographers; r = await sb.from('bookings').insert(row).select().single(); if (!r.error) toast('Saved without hours/team. Run team.sql once to enable them.'); }
     if (r.error) { this.disabled = false; return toast('Error: ' + r.error.message); }
     if (dep > 0) { var p = await sb.from('payments').insert({ booking_id: r.data.id, amount: dep, kind: 'deposit', note: 'Deposit' }); if (p.error) toast('Added, but the deposit was not saved: ' + p.error.message); }
     closeModal(); toast('Added to your calendar'); await load(); render();
@@ -506,13 +520,18 @@ function openBooking(id) {
     '<div class="kv">' + (b.event_type ? '<span>Event</span><b>' + esc(b.event_type) + '</b>' : '') + '<span>Date</span><b>' + fmtDate(b.wedding_date) + '</b><span>Venue</span><b>' + esc(b.venue || '—') + '</b>' +
     '<span>Phone</span><b><a href="tel:' + esc(b.phone) + '">' + esc(b.phone || '—') + '</a> · <a href="' + waLink(b.phone) + '" target="_blank" rel="noopener">WhatsApp</a></b>' +
     (b.phone2 ? '<span>Phone 2</span><b>' + esc(b.phone2) + '</b>' : '') + '<span>Email</span><b>' + esc(b.email || '—') + '</b>' +
-    '<span>Package</span><b>' + esc(b.package || '—') + '</b><span>Add-ons</span><b>' + esc(b.extras || '—') + '</b>' +
+    '<span>Package</span><b>' + esc(pkgName(b.package) || '—') + '</b><span>Add-ons</span><b>' + esc(b.extras || '—') + '</b>' +
+    (teamText(b) ? '<span>Coverage</span><b>' + esc(teamText(b)) + '</b>' : '') +
     (b.message ? '<span>Message</span><b>' + esc(b.message) + '</b>' : '') +
     '<span>Offers OK</span><b>' + (b.marketing_ok ? 'Yes' : 'No') + '</b>' +
     (b.proof_url ? '<span>Screenshot</span><b><a href="' + esc(b.proof_url) + '" target="_blank" rel="noopener">Open</a></b>' : '') + '</div>' +
     detailsSection(b) +
     '<div class="g"><div><label>Total price (EGP)</label><input id="d-tot" type="number" min="0" value="' + (b.total_amount || '') + '"></div>' +
     '<div><label>Wedding date</label><input id="d-date" type="date" value="' + esc(b.wedding_date || '') + '"></div>' +
+    '<div class="full"><label>Package</label><input id="d-pkg" placeholder="e.g. Photography + Video" value="' + esc(pkgName(b.package)) + '"></div>' +
+    '<div><label>Hours booked</label><input id="d-hrs" type="number" min="1" max="24" value="' + (hoursOf(b) || '') + '"></div><div></div>' +
+    '<div><label>Photographers</label><input id="d-ph" type="number" min="0" max="10" value="' + (b.photographers != null ? b.photographers : '') + '"></div>' +
+    '<div><label>Videographers</label><input id="d-vd" type="number" min="0" max="10" value="' + (b.videographers != null ? b.videographers : '') + '"></div>' +
     '<div class="full"><label>Notes</label><textarea id="d-notes" rows="2">' + esc(b.notes || '') + '</textarea></div></div>' +
     '<div class="acts" style="margin-bottom:20px"><button class="btn sm" id="d-save">Save changes</button></div>' +
     '<label>Payments — paid ' + egp(pd) + ' · remaining <span class="' + (rem > 0 ? 'rem' : 'done') + '">' + egp(Math.max(rem, 0)) + '</span></label>' +
@@ -524,8 +543,9 @@ function openBooking(id) {
     '<button class="btn ghost sm" data-close>Close</button></div>');
   $('#d-save').onclick = async function () {
     var t = parseInt($('#d-tot').value, 10);
-    var u = await sb.from('bookings').update({ total_amount: isNaN(t) ? null : t, wedding_date: $('#d-date').value || null, notes: $('#d-notes').value || null }).eq('id', id);
-    if (u.error) return toast('Error: ' + u.error.message);
+    var hrs = parseInt($('#d-hrs').value, 10);
+    var u = await sb.from('bookings').update({ total_amount: isNaN(t) ? null : t, wedding_date: $('#d-date').value || null, notes: $('#d-notes').value || null, package: composePkg($('#d-pkg').value, isNaN(hrs) ? 0 : hrs, b.extras), hours: isNaN(hrs) ? null : hrs, photographers: parseInt($('#d-ph').value, 10) || 0, videographers: parseInt($('#d-vd').value, 10) || 0 }).eq('id', id);
+    if (u.error) return toast(TEAM_COLS.test(u.error.message || '') ? 'One-time setup: run team.sql in Supabase (SQL Editor), then try again.' : 'Error: ' + u.error.message);
     toast('Saved'); await load(); render(); openBooking(id);
   };
   $('#d-pay').onclick = async function () {
